@@ -104,6 +104,24 @@ class SnapshotSurface(
         }
     }
 
+    private var pictureIn: ValueAnimator? = null
+
+    /** No screenshot yet: only shade the live screen until [showPicture]. */
+    fun shadeOnly() {
+        view.pictureMix = 0f
+    }
+
+    /** The screenshot is in: let the frost come up over the shading. */
+    fun showPicture(durationMs: Long) {
+        if (view.pictureMix >= 1f) return
+        pictureIn?.cancel()
+        pictureIn = ValueAnimator.ofFloat(view.pictureMix, 1f).apply {
+            duration = durationMs
+            addUpdateListener { view.pictureMix = it.animatedValue as Float }
+            start()
+        }
+    }
+
     /** Swap a stale bridging picture for the fresh capture, keeping the current tilt. */
     fun replaceSnapshot(bitmap: Bitmap) = view.setSnapshot(bitmap)
 
@@ -123,6 +141,7 @@ class SnapshotSurface(
 
     override fun detach() {
         reveal?.cancel()
+        pictureIn?.cancel()
         runCatching { windowManager.removeViewImmediate(view) }
     }
 

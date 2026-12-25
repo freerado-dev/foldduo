@@ -55,16 +55,24 @@ class HingeTracker {
     private var held = Float.NaN
     /** The last [estimate] was in the full-speed part of the glide. */
     private var cruise = false
+    /** Nothing has been measured since the hinge last lay still. */
+    private var fromRest = true
 
     val hasValue: Boolean get() = lastAngle.isFinite()
 
     /** Degrees per second of the current movement (signed), 0 when still or unknown. */
     val velocityDps: Float get() = velocity
 
+    /** +1 opening, -1 closing, 0 at rest or unknown. */
+    val heading: Int get() = direction
+
     /** A reading from one of Samsung's hinge sensors ([SOURCE_FOLDING] / [SOURCE_LID]), or any other source. */
     fun add(angle: Float, sampleNanos: Long, source: Int) {
         val track = tracks.getOrNull(source) ?: return set(angle, sampleNanos)
-        if (lastNanos != 0L && sampleNanos - lastNanos > GAP_NANOS) beginMovement()
+        if (lastNanos != 0L && sampleNanos - lastNanos > GAP_NANOS) {
+            beginMovement()
+            fromRest = true
+        }
 
         val previous = track.angle
         val moved = if (previous.isFinite()) angle - previous else 0f
@@ -92,6 +100,14 @@ class HingeTracker {
         }
         if (direction == 0 && velocity != 0f) direction = sign(velocity).toInt()
         if (sign(velocity).toInt() != direction) velocity = 0f
+        if (velocity != 0f) {
+            fromRest = false
+        } else if (fromRest && direction < 0) {
+            // First word of a close: one step down and no speed yet. Assume an
+            // ordinary hand rather than wait for the next line; the step limit
+            // in [estimate] keeps a slow one from being overrun.
+            velocity = -TYPICAL_CLOSE_DPS
+        }
         lastAngle = angle
         lastNanos = sampleNanos
     }
@@ -99,6 +115,7 @@ class HingeTracker {
     /** A reading without step semantics: taken as is, nothing predicted. */
     fun set(angle: Float, sampleNanos: Long) {
         beginMovement()
+        fromRest = true
         lastAngle = angle
         lastNanos = sampleNanos
         held = angle
@@ -198,6 +215,7 @@ class HingeTracker {
         private const val GAP_NANOS = 1_500_000_000L
         /** Slowest step still counted as motion (~7°/s). */
         private const val MAX_STEP_S = 1.5f
+        private const val TYPICAL_CLOSE_DPS = 80f
         private const val MIN_DT_S = 0.02f
         private const val MIN_CROSS_DEG = 3f
         /** Share of the way to the next possible reading covered at full speed. */

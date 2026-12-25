@@ -56,6 +56,13 @@ class FoldOverlayView(
             flat.alpha = 1f - value
         }
 
+    /** 0: there is no picture yet, only the shading over the live screen. */
+    var pictureMix: Float
+        get() = fold.pictureMix
+        set(value) {
+            fold.pictureMix = value
+        }
+
     var config: DuoConfig
         get() = fold.config
         set(value) {
@@ -147,6 +154,14 @@ class FoldOverlayView(
                 }
             }
 
+        var pictureMix = 1f
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
+
         var liveMix = 0f
             set(value) {
                 if (field != value) {
@@ -169,7 +184,7 @@ class FoldOverlayView(
                 paint.shader = image
             } else {
                 val line = foldLine?.invoke(w, h, config) ?: DuoShader.centeredFold(w, h, config.foldSplitsLong)
-                DuoShader.setUniforms(fold, w, h, tilt, config, pxPerMm, line, liveMix)
+                DuoShader.setUniforms(fold, w, h, tilt, config, pxPerMm, line, liveMix, pictureMix)
                 fold.setInputShader("content", image)
                 paint.shader = fold
             }

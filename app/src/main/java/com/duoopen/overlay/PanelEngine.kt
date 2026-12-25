@@ -109,6 +109,11 @@ class PanelEngine(
     /** Estimate at the last settle check, so a slow continuous source counts as motion. */
     private var lastSettleEstimate = Float.NaN
 
+    /** The effect on screen is a close on the inner panel: it uses the curve that leads the hand. */
+    private var closingCurve = false
+    /** This close has had its start; cleared once the hinge turns round. */
+    private var closingPlayed = false
+
     val showing: Boolean get() = phase == Phase.SHOWING
 
     private val settleCheck = object : Runnable {
@@ -240,7 +245,9 @@ class PanelEngine(
         if (angle.isNaN()) return 0f
         val config = DuoSettings.config.value
         val swap = hinge.panelSwapHinge
-        return if (innerPanel) {
+        return if (innerPanel && closingCurve) {
+            DuoShader.closingTiltForHinge(angle, config)
+        } else if (innerPanel) {
             DuoShader.tiltForHinge(angle, config, innerFullAt.takeIf { it.isFinite() } ?: swap)
         } else {
             // One curve whether or not the inner panel is lit alongside: it
@@ -253,7 +260,7 @@ class PanelEngine(
 
     /** Follow the hinge every frame: the lead on a fine sensor, the tracked glide between a sparse source's readings. */
     private fun followHinge(f: TiltFollower) {
-        f.tauS = if (hinge.externalActive) TiltFollower.FOLLOW_TAU_S else TiltFollower.DEFAULT_TAU_S
+        f.tauS = if (closingCurve) CLOSING_FOLLOW_TAU_S else if (hinge.externalActive) TiltFollower.FOLLOW_TAU_S else TiltFollower.DEFAULT_TAU_S
         f.follow { now -> tiltFor(hinge.estimate(now)) }
     }
 
@@ -333,6 +340,25 @@ class PanelEngine(
         }
         val angle = hinge.lastAngle
         if (angle.isNaN()) return
+        if (!hinge.closing) closingPlayed = false
+        if (phase == Phase.IDLE) {
+            closingCurve = false
+            // The hinge has turned downwards: start at once. This doesn't ask
+            // for a rest pose first — Samsung's sensors report in ~10° steps,
+            // so the last reading of an opening is often short of flat and
+            // the rest pose is never seen.
+            if (inner && !panelSwitched && !closingPlayed && hinge.canFollow && hinge.closing &&
+                angle < com.duoopen.fold.CLOSING_REST_HINGE && angle > PREPARE_BELOW_HINGE
+            ) {
+                closingPlayed = true
+                closingCurve = true
+                restArmed = false
+                stalled = false
+                Trace.i(TAG, "display $displayId: closing seen at hinge=$angle est=${hinge.estimate()}")
+                startEffect(afterSwap = false)
+                return
+            }
+        }
         val tilt = tiltFor(angle)
         if (tilt < DuoShader.FLAT_EPSILON) {
             restArmed = true
@@ -345,6 +371,7 @@ class PanelEngine(
         when {
             stalled && hinge.canFollow && stallAngle.isFinite() && kotlin.math.abs(angle - stallAngle) >= STALL_RESUME_DEG -> {
                 stalled = false
+                closingCurve = inner && hinge.closing
                 Trace.i(TAG, "display $displayId: hinge moved on after a stall (inner=$inner) at hinge=$angle; resuming")
                 startEffect(afterSwap = false)
             }
@@ -373,6 +400,15 @@ class PanelEngine(
             phase = Phase.CAPTURING // same gate as a capture in flight, resolved synchronously
             present(bitmap = null, afterSwap = afterSwap, startTilt = startTilt, t0 = SystemClock.uptimeMillis())
             return
+        }
+        // Closing: every frame counts. Shade the live screen now; the frost
+        // comes up over it when the capture lands (or never, on secure content).
+        if (closingCurve && startTilt == null && DuoSettings.config.value.liveThrough) {
+            phase = Phase.CAPTURING
+            val blank = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            present(blank, afterSwap = false, startTilt = null, t0 = SystemClock.uptimeMillis())
+            bridging = phase == Phase.SHOWING
+            if (bridging) (surface as? SnapshotSurface)?.shadeOnly()
         }
         // A panel that has just switched on takes ~0.3 s to screenshot. Start
         // at once with the picture it showed last time and swap in the fresh
@@ -500,6 +536,7 @@ class PanelEngine(
             if (s != null && phase == Phase.SHOWING) {
                 Trace.i(TAG, "display $displayId: fresh capture (${SystemClock.uptimeMillis() - t0}ms) replaces the bridge at tilt=${s.tilt}")
                 s.replaceSnapshot(bitmap)
+                s.showPicture(PICTURE_IN_MS)
             }
             return
         }
@@ -544,7 +581,9 @@ class PanelEngine(
         }
         val how = if (bitmap != null) "${bitmap.width}x${bitmap.height} snapshot (capture ${SystemClock.uptimeMillis() - t0}ms)" else "live blur"
         Trace.i(TAG, "display $displayId: showing $how at tilt=$tilt${easeTo?.let { " easing to $it" } ?: ""}")
-        show(bitmap, tilt, fadeIn = afterSwap, easeTo = easeTo)
+        // A close is first heard of some 10° in: ease up to there instead of popping.
+        val from = if (closingCurve && live) DuoShader.FLAT_EPSILON * 1.2f else tilt
+        show(bitmap, from, fadeIn = afterSwap, easeTo = easeTo)
     }
 
     /** Samples a coarse grid; true when nothing on screen is brighter than near-black. */
@@ -743,6 +782,10 @@ class PanelEngine(
         const val SETTLE_TIMEOUT_MS = 700L
         /** How fast the live screen comes through once the new panel is up. */
         const val LIVE_REVEAL_MS = 180L
+        /** Closing: the frost coming up over the shading once the screenshot is in. */
+        const val PICTURE_IN_MS = 90L
+        /** Closing: a softer follow, so the start is a quick sweep rather than a jump. */
+        const val CLOSING_FOLLOW_TAU_S = 0.05f
         const val FADE_IN_MS = 140L
         const val FADE_OUT_FLAT_MS = 120L
         const val FADE_OUT_STALLED_MS = 300L

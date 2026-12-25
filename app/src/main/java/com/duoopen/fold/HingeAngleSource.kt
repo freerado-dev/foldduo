@@ -102,6 +102,12 @@ class HingeAngleSource(
      */
     val canFollow: Boolean get() = externalActive || (active != null && !isCoarse)
 
+    private val turn = TurnDetector()
+
+    /** The hinge is on its way down (or was when it last moved). */
+    val closing: Boolean
+        get() = if (externalActive && tracker.heading != 0) tracker.heading < 0 else turn.direction < 0
+
     private var active: Stats? = null
     private var started = false
 
@@ -147,6 +153,7 @@ class HingeAngleSource(
         tickRate(now)
         tracker.add(value, sampleUptimeMs.coerceIn(now - MAX_SAMPLE_AGE_MS, now) * 1_000_000L, source)
         lastAngle = value
+        turn.add(lastAngle)
         onAngle(lastAngle)
     }
 
@@ -203,6 +210,7 @@ class HingeAngleSource(
         lastAngle = p.angle
         fineVelocity = 0f
         tracker.reset(lastAngle, now * 1_000_000L)
+        turn.add(lastAngle)
         onAngle(lastAngle)
     }
 
@@ -364,6 +372,7 @@ class HingeAngleSource(
         tickRate(now)
         lastAngle = angle
         tracker.reset(lastAngle, now * 1_000_000L)
+        turn.add(lastAngle)
         onAngle(lastAngle)
     }
 

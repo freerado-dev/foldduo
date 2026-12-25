@@ -78,6 +78,12 @@ object DuoShader {
         return (progress * full * config.intensity).coerceIn(0f, MAX_TILT)
     }
 
+    /** Inner panel while closing: [closingFrost], so it starts early and leads the hand. */
+    fun closingTiltForHinge(hingeDegrees: Float, config: DuoConfig): Float {
+        val full = if (config.movingSide == 0) MAX_TILT * 0.6f else MAX_TILT
+        return (closingFrost(hingeDegrees) * full * config.intensity).coerceIn(0f, MAX_TILT)
+    }
+
     /**
      * Tilt on the cover panel: flat when closed, fully frosted at the swap
      * angle, where the inner panel takes over. On a phone that lights one
@@ -149,6 +155,7 @@ object DuoShader {
         pxPerMm: Float,
         fold: FoldLine,
         liveMix: Float = 0f,
+        pictureMix: Float = 1f,
     ) {
         shader.setFloatUniform("resolution", width, height)
         shader.setFloatUniform("tiltDegrees", tiltDegrees)
@@ -159,6 +166,7 @@ object DuoShader {
         shader.setFloatUniform("paneSide", (fold.movingSide ?: config.movingSide).toFloat())
         shader.setFloatUniform("blurSpread", config.blurSpread)
         shader.setFloatUniform("liveMix", liveMix)
+        shader.setFloatUniform("pictureMix", pictureMix)
         shader.setFloatUniform("blendRadius", LIVE_BLEND_MM * pxPerMm)
         // Blur radius is in device px; renormalize the per-px darkening from the
         // original's ~6 px/mm so dense panels don't crush to black.
