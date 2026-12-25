@@ -73,5 +73,5 @@ object HingeProfile {
 
     private val SWAP_RANGE = 5f..140f
     /** Keep adapting slowly forever: a software update can move the swap. */
-    private const val MIN_WEIGHT = 0.15f
+    private const val MIN_WEIGHT = 0.35f
 }

@@ -1,19 +1,21 @@
 #!/system/bin/sh
-# Fold Duo: rozsvieti vonkajší displej už počas zatvárania.
+# Fold Duo: prepne displeje skôr, než by to spravil samotný Fold 8.
 #
-# Fold 8 prepne na vonkajší displej až pri úplnom zavretí. Tento skript beží s
-# právami adb, sleduje uhol pántu v systémovom logu a pri zvolenom uhle povie
-# systému "zavreté" (cmd device_state base-state 0). Po zavretí, pri otvorení
-# späť alebo najneskôr po HOLD sekundách vráti riadenie systému.
+# Pri zatváraní zapne Fold vonkajší displej až po úplnom zavretí, pri otváraní
+# vnútorný až okolo 85°. Tento skript beží s právami adb, sleduje uhol pántu v
+# systémovom logu a pri zvolenom uhle povie systému "zavreté" alebo
+# "pootvorené" (cmd device_state base-state). Keď skutočná poloha dobehne, pri
+# otočení pohybu alebo najneskôr po časovom limite vráti riadenie systému.
 # Nič nemení natrvalo; reštart telefónu ho ukončí.
 # Technika: Duo Open for Galaxy (MIT).
 #
-# Použitie: sh foldduo.sh start [uhol] | stop
+# Použitie: sh foldduo.sh start [uhol vonkajšieho] [uhol vnútorného, 0 = nechať na systém] | stop
 
 D=${FOLDDUO_DIR:-/data/local/tmp}
 PIDFILE=$D/foldduo.pid
 ON=$D/foldduo.on
-HOLD=6
+HOLD_COVER=6
+HOLD_INNER=20
 
 release() {
     rm -f "$ON"
@@ -31,34 +33,56 @@ stop() {
     release
 }
 
+# $1 = stav (0 zavreté, 2 pootvorené), $2 = časový limit
 engage() {
     n=$((n + 1))
+    kind=$1
     echo "$n" > "$ON"
-    if ! cmd device_state base-state 0 >/dev/null 2>&1; then
+    if ! cmd device_state base-state "$1" >/dev/null 2>&1 </dev/null; then
         release
         return
     fi
     # Poistka: nech sa stane čokoľvek, systém dostane riadenie späť.
-    ( sleep $HOLD; [ "$(cat "$ON" 2>/dev/null)" = "$n" ] && release ) &
+    ( sleep "$2"; [ "$(cat "$ON" 2>/dev/null)" = "$n" ] && release ) &
 }
 
 # $1 = nový uhol, $2 = predošlý uhol toho istého snímača
 angle() {
-    if [ -f "$ON" ]; then
-        [ "$1" -ge $((LIMIT + 12)) ] && release
-    elif [ "$1" -le "$LIMIT" ] && [ "$1" -ge 15 ] && [ "$1" -le $(($2 - 5)) ]; then
-        engage
+    up=0
+    down=0
+    [ "$1" -ge $(($2 + 5)) ] && up=1
+    [ "$1" -le $(($2 - 5)) ] && down=1
+    if [ -f "$ON" ] && [ "$kind" = 0 ]; then
+        # Zatváranie si si rozmyslel: vnútorný displej späť.
+        [ $up = 1 ] && [ "$1" -ge "$BACK" ] && release
+    elif [ -f "$ON" ]; then
+        # Skutočná poloha dobehla, alebo si otváranie zrušil.
+        if [ "$1" -ge 95 ]; then
+            release
+        elif [ $down = 1 ] && [ "$1" -le $((INNER - 10)) ]; then
+            release
+        fi
+    elif [ $down = 1 ] && [ "$1" -le "$LIMIT" ] && [ "$1" -ge 15 ] && [ $shut = 0 ]; then
+        engage 0 $HOLD_COVER
+    elif [ $up = 1 ] && [ $shut = 1 ] && [ "$INNER" -gt 0 ] && [ "$1" -ge "$INNER" ] && [ "$1" -lt 85 ]; then
+        engage 2 $HOLD_INNER
     fi
+    # Nad 85° má vnútorný displej sám Fold; od zavretia dovtedy je na rade vonkajší.
+    [ "$1" -ge 88 ] && shut=0
 }
 
 watch() {
     f=0
     l=0
+    shut=0
+    kind=0
+    case "$(cmd device_state print-state 2>/dev/null </dev/null)" in 0*) shut=1 ;; esac
     logcat -b main -v brief -T 1 -s sensors-hal:I | while read -r line; do
         case "$line" in
             *"]folding_angle device_mode("*"-> 1)"*)
                 f=0
                 l=0
+                shut=1
                 [ -f "$ON" ] && { sleep 0.4; release; }
                 ;;
             *"]folding_angle ts="*"value ["*)
@@ -82,10 +106,16 @@ watch() {
     done
 }
 
-LIMIT=${2:-80}
-case "$LIMIT" in ''|*[!0-9]*) LIMIT=80 ;; esac
+LIMIT=${2:-90}
+INNER=${3:-60}
+case "$LIMIT" in *[!0-9]*) LIMIT=90 ;; esac
+case "$INNER" in *[!0-9]*) INNER=60 ;; esac
 [ "$LIMIT" -gt 120 ] && LIMIT=120
 [ "$LIMIT" -lt 25 ] && LIMIT=25
+[ "$INNER" -gt 0 ] && [ "$INNER" -lt 25 ] && INNER=25
+[ "$INNER" -gt 80 ] && INNER=0
+BACK=$INNER
+[ "$BACK" -eq 0 ] && BACK=85
 
 case "$1" in
     start)
@@ -94,11 +124,11 @@ case "$1" in
             echo "CHYBA: telefon nedovolil ovladat displeje"
             exit 1
         fi
-        setsid sh "$0" run "$LIMIT" >/dev/null 2>&1 </dev/null &
+        setsid sh "$0" run "$LIMIT" "$INNER" >/dev/null 2>&1 </dev/null &
         sleep 1
         p=$(cat "$PIDFILE" 2>/dev/null)
         if [ -n "$p" ] && [ -d "/proc/$p" ]; then
-            echo "Fold Duo: bezi, vonkajsi displej sa zapne pri $LIMIT stupnoch"
+            echo "Fold Duo: bezi, vonkajsi displej pri $LIMIT, vnutorny pri $INNER stupnoch"
         else
             echo "CHYBA: pomocnik sa nespustil"
             exit 1
@@ -119,6 +149,6 @@ case "$1" in
         done
         ;;
     *)
-        echo "Pouzitie: start [uhol] | stop"
+        echo "Pouzitie: start [uhol vonkajsieho] [uhol vnutorneho] | stop"
         ;;
 esac
