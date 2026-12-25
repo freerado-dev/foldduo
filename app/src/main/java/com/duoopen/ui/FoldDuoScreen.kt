@@ -118,7 +118,7 @@ fun FoldDuoScreen() {
                     "3. Skoršie prepnutie displejov",
                     if (st.coverAt.isNaN()) "Zatiaľ nezachytené" else "Funguje, naposledy pri ${st.coverAt.toInt()}°",
                 ) {
-                    Body("Fold sám zapne vonkajší displej až po zavretí a vnútorný až okolo 85°. Tento pomocník ich zapne pri 90° a 60°. Pripoj telefón k Macu so zapnutým ladením cez USB a spusti príkaz. Po reštarte telefónu ho treba spustiť znova.")
+                    Body("Fold sám zapne vonkajší displej až po zavretí a vnútorný až okolo 85°. Tento pomocník ich zapne pri 80° a 60°. Pripoj telefón k Macu so zapnutým ladením cez USB a spusti príkaz. Po reštarte telefónu ho treba spustiť znova.")
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(onClick = { clipboard.setText(AnnotatedString(COVER)) }) { Text("Kopírovať zapnutie") }
                         TextButton(onClick = { clipboard.setText(AnnotatedString(COVER_OFF)) }) { Text("Kopírovať vypnutie") }

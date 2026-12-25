@@ -106,9 +106,9 @@ watch() {
     done
 }
 
-LIMIT=${2:-90}
+LIMIT=${2:-80}
 INNER=${3:-60}
-case "$LIMIT" in *[!0-9]*) LIMIT=90 ;; esac
+case "$LIMIT" in *[!0-9]*) LIMIT=80 ;; esac
 case "$INNER" in *[!0-9]*) INNER=60 ;; esac
 [ "$LIMIT" -gt 120 ] && LIMIT=120
 [ "$LIMIT" -lt 25 ] && LIMIT=25
