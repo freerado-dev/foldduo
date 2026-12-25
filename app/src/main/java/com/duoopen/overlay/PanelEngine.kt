@@ -55,6 +55,8 @@ class PanelEngine(
     private val cache: SnapshotCache,
     /** This display switched on while the service was already running (not a startup sync). */
     private val justLit: Boolean = false,
+    /** This cover lit up right after the inner panel was in use: the phone has just been closed. */
+    private val justClosed: Boolean = false,
 ) {
     private enum class Phase { IDLE, CAPTURING, SHOWING }
 
@@ -81,6 +83,13 @@ class PanelEngine(
     private var captureGen = 0
     /** Attempt number of the capture in flight, so only its own timeout can give up. */
     private var captureAttempt = 0
+    /**
+     * The cover's half of a close. A Galaxy Z Fold lights the cover only once
+     * it is shut, when the hinge already reads 0, so the hinge can't drive
+     * it: start fully frosted, wait for a current picture, clear on a timer.
+     */
+    private var landing = false
+    private var landingAt = 0L
     /** Overlay is resolving on a timer, ignoring the hinge (see [show]). */
     private var timedResolve = false
     /** Showing a cached picture of this panel while a fresh capture is in flight. */
@@ -133,8 +142,29 @@ class PanelEngine(
     private fun stall() {
         stalled = true
         stallAngle = hinge.lastAngle
-        Log.i(TAG, "display $displayId: stalled at hinge=${hinge.lastAngle}")
+        Trace.i(TAG, "display $displayId: stalled at hinge=${hinge.lastAngle}")
         dismiss(fadeMs = FADE_OUT_STALLED_MS)
+    }
+
+    private val landingClear = Runnable { clearLanding() }
+
+    private fun clearLanding() {
+        if (!landing || phase != Phase.SHOWING) return
+        handler.removeCallbacks(landingClear)
+        follower?.let {
+            it.tauS = LANDING_TAU_S
+            it.setTarget(0f)
+        }
+    }
+
+    private fun startLanding() {
+        panelSwitched = false
+        stalled = false
+        restArmed = true // shut: the next opening plays from here
+        landing = true
+        landingAt = SystemClock.uptimeMillis()
+        Trace.i(TAG, "display $displayId: closed onto the cover at hinge=${hinge.lastAngle}")
+        startEffect(afterSwap = true)
     }
 
     init {
@@ -149,7 +179,8 @@ class PanelEngine(
             innerFullAt = hinge.lastAngle
             if (justLit) hinge.learnSwap(hinge.lastAngle)
         }
-        Log.i(TAG, "engine display=$displayId inner=$innerPanel midFold=$panelSwitched justLit=$justLit")
+        Trace.i(TAG, "engine display=$displayId inner=$innerPanel midFold=$panelSwitched justLit=$justLit justClosed=$justClosed")
+        if (justClosed && !innerPanel && display.state == Display.STATE_ON) startLanding()
     }
 
     /** Whether this cover panel is lit alongside an inner panel (no swap will hand over). */
@@ -179,13 +210,14 @@ class PanelEngine(
     fun onHinge(angle: Float) {
         lastHingeMoveMs = SystemClock.uptimeMillis()
         evaluate()
+        if (landing && phase == Phase.SHOWING) return // on its own timer
         val tilt = tiltFor(angle)
         val f = follower
         if (timedResolve && hinge.externalActive && phase == Phase.SHOWING && !demoRunning && f != null &&
             (innerPanel || concurrentCover())
         ) {
             // A continuous angle (sensor log) arrived mid-ease: follow the hand from here.
-            Log.i(TAG, "display $displayId: continuous angle $angle mid-ease; following")
+            Trace.i(TAG, "display $displayId: continuous angle $angle mid-ease; following")
             timedResolve = false
             handler.removeCallbacks(peakHold)
             handler.removeCallbacks(settleCheck)
@@ -243,6 +275,10 @@ class PanelEngine(
                 innerFullAt = Float.NaN
             }
             if (phase != Phase.IDLE) removeOverlay() // old panel's snapshot is meaningless now
+            if (!inner && !concurrentCover() && display.state == Display.STATE_ON) {
+                startLanding()
+                return
+            }
         }
         val angle = hinge.lastAngle
         if (angle.isNaN()) return
@@ -255,22 +291,23 @@ class PanelEngine(
             return
         }
         if (phase != Phase.IDLE) return
+        landing = false
         when {
             stalled && hinge.canFollow && stallAngle.isFinite() && kotlin.math.abs(angle - stallAngle) >= STALL_RESUME_DEG -> {
                 stalled = false
-                Log.i(TAG, "display $displayId: hinge moved on after a stall (inner=$inner) at hinge=$angle; resuming")
+                Trace.i(TAG, "display $displayId: hinge moved on after a stall (inner=$inner) at hinge=$angle; resuming")
                 startEffect(afterSwap = false)
             }
             panelSwitched -> {
                 panelSwitched = false
                 restArmed = false
-                Log.i(TAG, "display $displayId: panel swapped (inner=$inner) at hinge=$angle")
+                Trace.i(TAG, "display $displayId: panel swapped (inner=$inner) at hinge=$angle")
                 // The fresh panel may still be lighting up: retry if black.
                 startEffect(afterSwap = true)
             }
             restArmed && tilt >= REST_LEAVE_TILT -> {
                 restArmed = false
-                Log.i(TAG, "display $displayId: leaving rest (inner=$inner) at hinge=$angle")
+                Trace.i(TAG, "display $displayId: leaving rest (inner=$inner) at hinge=$angle")
                 startEffect(afterSwap = false)
             }
         }
@@ -295,7 +332,7 @@ class PanelEngine(
             val stale = cache.get(innerPanel, bounds.width(), bounds.height())
             if (stale != null) {
                 phase = Phase.CAPTURING
-                Log.i(TAG, "display $displayId: bridging with a ${cache.ageMs(innerPanel)}ms-old snapshot")
+                Trace.i(TAG, "display $displayId: bridging with a ${cache.ageMs(innerPanel)}ms-old snapshot")
                 present(stale, afterSwap = true, startTilt = null, t0 = SystemClock.uptimeMillis())
                 bridging = phase == Phase.SHOWING
             }
@@ -350,7 +387,7 @@ class PanelEngine(
                 val bitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
                 buffer.close()
                 if (stale()) {
-                    Log.i(TAG, "display $displayId: stale capture after ${SystemClock.uptimeMillis() - t0}ms; dropped")
+                    Trace.i(TAG, "display $displayId: stale capture after ${SystemClock.uptimeMillis() - t0}ms; dropped")
                     bitmap?.recycle()
                     return
                 }
@@ -371,7 +408,7 @@ class PanelEngine(
                     }
                     if (black && !demoRunning) {
                         bitmap.recycle()
-                        Log.i(TAG, "display $displayId: capture $attempt is black after ${SystemClock.uptimeMillis() - t0}ms; retrying")
+                        Trace.i(TAG, "display $displayId: capture $attempt is black after ${SystemClock.uptimeMillis() - t0}ms; retrying")
                         retry()
                     } else {
                         onCaptured(bitmap, afterSwap, startTilt, t0)
@@ -403,9 +440,10 @@ class PanelEngine(
             bridging = false
             val s = surface as? SnapshotSurface
             if (s != null && phase == Phase.SHOWING) {
-                Log.i(TAG, "display $displayId: fresh capture (${SystemClock.uptimeMillis() - t0}ms) replaces the bridge at tilt=${s.tilt}")
+                Trace.i(TAG, "display $displayId: fresh capture (${SystemClock.uptimeMillis() - t0}ms) replaces the bridge at tilt=${s.tilt}")
                 s.replaceSnapshot(bitmap)
             }
+            clearLanding()
             return
         }
         present(bitmap, afterSwap, startTilt, t0)
@@ -427,13 +465,14 @@ class PanelEngine(
         // motion, so: frost in on leaving rest and hold; on the fresh panel
         // start frosted and hold; clear only when the rest stop arrives (see
         // onHinge) or the hold cap expires.
-        val tilt = startTilt ?: if (coarse) (if (afterSwap) peak else DuoShader.FLAT_EPSILON * 1.2f) else tiltFor(hinge.estimate())
+        val tilt = startTilt ?: if (landing) peak else if (coarse) (if (afterSwap) peak else DuoShader.FLAT_EPSILON * 1.2f) else tiltFor(hinge.estimate())
         // A capture lands late; the live blur is instant, so it's never "too late".
         val nearlyDone = bitmap != null && afterSwap && live &&
-            if (innerPanel) angle > SKIP_INNER_ABOVE_HINGE else angle < SKIP_COVER_BELOW_HINGE
+            if (landing) SystemClock.uptimeMillis() - landingAt > LANDING_TOO_LATE_MS
+            else if (innerPanel) angle > SKIP_INNER_ABOVE_HINGE else angle < SKIP_COVER_BELOW_HINGE
         if (tilt < DuoShader.FLAT_EPSILON || nearlyDone) {
             // Too late to be worth a pop-in: the fold is (almost) over.
-            Log.i(TAG, "display $displayId: hinge=$angle by capture time (${SystemClock.uptimeMillis() - t0}ms); skipping")
+            Trace.i(TAG, "display $displayId: hinge=$angle by capture time (${SystemClock.uptimeMillis() - t0}ms); skipping")
             phase = Phase.IDLE
             return
         }
@@ -443,13 +482,20 @@ class PanelEngine(
         // phone is shut anyway, so it reads as the cover settling into focus.
         // A cover lit alongside the inner panel keeps hearing the hinge.
         val easeTo = when {
+            landing -> peak // held until clearLanding()
             coarse -> peak
             afterSwap && !innerPanel && !concurrentCover() && live -> 0f
             else -> null
         }
         val how = if (bitmap != null) "${bitmap.width}x${bitmap.height} snapshot (capture ${SystemClock.uptimeMillis() - t0}ms)" else "live blur"
-        Log.i(TAG, "display $displayId: showing $how at tilt=$tilt${easeTo?.let { " easing to $it" } ?: ""}")
+        Trace.i(TAG, "display $displayId: showing $how at tilt=$tilt${easeTo?.let { " easing to $it" } ?: ""}")
         show(bitmap, tilt, fadeIn = afterSwap, easeTo = easeTo)
+        // With a remembered picture, wait for the current one before clearing;
+        // a fresh picture can clear as soon as the frost has faded in.
+        if (landing && phase == Phase.SHOWING) {
+            val fresh = (cache.ageMs(innerPanel) ?: 0L) < 100
+            handler.postDelayed(landingClear, if (fresh) FADE_IN_MS else LANDING_MAX_HOLD_MS)
+        }
     }
 
     /** Samples a coarse grid; true when nothing on screen is brighter than near-black. */
@@ -516,11 +562,13 @@ class PanelEngine(
                 // Fold), and nothing reports the angle meanwhile — spread the
                 // frost-in over that rather than snapping to full.
                 !inner && easeTo > DuoShader.FLAT_EPSILON && hinge.isCoarse && hinge.posture == com.duoopen.fold.HingePosture.TENT -> COVER_OPEN_TAU_S
+                // Leaving flat = closing; the inner panel is dark again within ~0.3 s.
+                inner && !fadeIn -> CLOSING_TAU_S
                 hinge.isCoarse -> COARSE_EASE_TAU_S
                 else -> TIMED_RESOLVE_TAU_S
             }
             f.setTarget(easeTo)
-            if (easeTo > DuoShader.FLAT_EPSILON) {
+            if (easeTo > DuoShader.FLAT_EPSILON && !landing) {
                 handler.postDelayed(peakHold, if (hinge.isCoarse) COARSE_PEAK_HOLD_MS else PEAK_HOLD_MS)
             }
         } else {
@@ -531,12 +579,13 @@ class PanelEngine(
 
     private fun dismiss(fadeMs: Long) {
         val s = surface ?: return
-        Log.i(TAG, "display $displayId: dismiss (fade ${fadeMs}ms) at tilt=${s.tilt}")
+        Trace.i(TAG, "display $displayId: dismiss (fade ${fadeMs}ms) at tilt=${s.tilt}")
         clearOverlayState()
         s.fadeOut(fadeMs) { s.detach() }
     }
 
     private fun removeOverlay() {
+        landing = false
         phase = Phase.IDLE
         timedResolve = false
         val s = surface ?: return
@@ -547,6 +596,8 @@ class PanelEngine(
     private fun clearOverlayState() {
         handler.removeCallbacks(settleCheck)
         handler.removeCallbacks(peakHold)
+        handler.removeCallbacks(landingClear)
+        landing = false
         follower?.cancel()
         follower = null
         surface = null
@@ -560,7 +611,7 @@ class PanelEngine(
     fun destroy() {
         captureGen++ // orphan any capture in flight
         removeOverlay()
-        Log.i(TAG, "engine display=$displayId destroyed")
+        Trace.i(TAG, "engine display=$displayId destroyed")
     }
 
     /**
@@ -571,6 +622,7 @@ class PanelEngine(
     fun playDemo(durationMs: Long = 1400) {
         if (phase != Phase.IDLE || demoRunning) return
         demoRunning = true
+        landing = false
         val inner = innerPanel
         val peak = DuoShader.MAX_TILT * DuoSettings.config.value.intensity.coerceAtMost(1f)
         // Frost at the very start so the overlay is visibly there; on the
@@ -617,6 +669,14 @@ class PanelEngine(
         const val COVER_OPEN_TAU_S = 0.4f
         /** Clear-out once a stops-only sensor reports the rest stop (≈ 300 ms). */
         const val COARSE_CLEAR_TAU_S = 0.08f
+        /** Inner panel frosting in as the phone starts to close, on a stops-only sensor. */
+        const val CLOSING_TAU_S = 0.07f
+        /** Cover clearing after a close (≈ 500 ms). */
+        const val LANDING_TAU_S = 0.15f
+        /** Clear from the remembered picture if no fresh one has landed by then. */
+        const val LANDING_MAX_HOLD_MS = 700L
+        /** Nothing to show by this long after shutting: leave the live screen alone. */
+        const val LANDING_TOO_LATE_MS = 1_000L
         /** How long a timed frost-up stays before it fades, absent a panel swap. */
         const val PEAK_HOLD_MS = 1_200L
         /** Stops-only sensors: hold the frost between stops, but not forever (flex mode). */

@@ -11,7 +11,7 @@ import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.util.Log
+import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
@@ -49,6 +49,8 @@ class FoldOverlayService : AccessibilityService() {
     private var deviceState: DeviceStateFeed? = null
     /** The first display sync has run; later additions are panels that lit up. */
     private var initialSyncDone = false
+    /** When an inner panel was last seen lit, to recognise a cover that lights up because of a close. */
+    private var innerLitAt = 0L
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = syncDisplays()
@@ -76,6 +78,7 @@ class FoldOverlayService : AccessibilityService() {
         // The system's own fold posture: earliest news of a fold on a Z Fold,
         // and the one reliable "shut" everywhere. Best effort (hidden API).
         deviceState = DeviceStateFeed(this, mainExecutor) { posture ->
+            Trace.i(TAG, "posture $posture")
             hinge.feedPosture(posture)
             syncDisplays()
         }.also {
@@ -87,7 +90,7 @@ class FoldOverlayService : AccessibilityService() {
         // reader can't be started from here: ask for one tap instead.
         if (LogAngles.permitted(this)) ResumeNotice.show(this)
         syncDisplays()
-        Log.i(TAG, "connected; hinge=${hinge.sensor?.name} posture=${deviceState?.active} live displays=${engines.keys}")
+        Trace.i(TAG, "connected; hinge=${hinge.sensor?.name} posture=${deviceState?.active} live displays=${engines.keys}")
     }
 
     override fun onDestroy() {
@@ -121,6 +124,9 @@ class FoldOverlayService : AccessibilityService() {
         val live = displayManager.displays
             .filter { it.isLivePanel(defaultDisplayName = defaultName, includePresentation = testDisplays) }
             .associateBy { it.displayId }
+        // Engines still describe the panels as they were before this change.
+        val now = SystemClock.uptimeMillis()
+        if (engines.values.any { it.innerPanel }) innerLitAt = now
         val gone = engines.keys.filter { it !in live }
         for (id in gone) {
             engines.remove(id)?.destroy()
@@ -137,6 +143,7 @@ class FoldOverlayService : AccessibilityService() {
                     onShowingChanged = ::updateRunning,
                     cache = snapshots,
                     justLit = initialSyncDone,
+                    justClosed = innerLitAt != 0L && now - innerLitAt < CLOSE_WINDOW_MS,
                 )
             }
         }
@@ -162,7 +169,7 @@ class FoldOverlayService : AccessibilityService() {
     val angleFeedActive: Boolean get() = angleFeed?.active == true
     /** At least one real angle has arrived, so log access demonstrably works. */
     val angleFeedProven: Boolean get() = angleFeed?.proven == true
-    fun hingeReport(): String = hinge.report() + "\n" + angleFeedStatus()
+    fun hingeReport(): String = hinge.report() + "\n" + angleFeedStatus() + "\n" + Trace.dump()
 
     fun angleFeedStatus(): String = angleFeed?.status ?: "Idle"
 
@@ -180,6 +187,8 @@ class FoldOverlayService : AccessibilityService() {
     companion object {
         private const val TAG = "DuoOverlay"
         const val ACTION_DEMO = "sk.freerado.foldduo.DEMO"
+        /** Inner panel off → cover on takes well under this when the phone is being closed. */
+        private const val CLOSE_WINDOW_MS = 2_500L
         private const val TEST_DISPLAYS_SETTING = "duoopen_test_displays"
         /** How old a panel's last picture may be and still bridge the next fold. */
         private const val SNAPSHOT_MAX_AGE_MS = 15 * 60_000L
