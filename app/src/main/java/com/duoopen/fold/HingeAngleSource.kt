@@ -167,6 +167,10 @@ class HingeAngleSource(
     var posture: HingePosture? = null
         private set
 
+    /** Hinge angle at which the adb helper last lit the cover early; NaN if it never has. */
+    var earlyCoverAt = Float.NaN
+        private set
+
     /** Names of the device states the system reported, for the report. */
     var deviceStates: List<String> = emptyList()
 
@@ -191,6 +195,9 @@ class HingeAngleSource(
         val now = SystemClock.uptimeMillis()
         when {
             p == HingePosture.CLOSED -> {
+                // "Shut" with the hinge still well open: the adb helper
+                // (assets/cover.sh) has just handed over to the cover early.
+                if (externalActive && lastAngle > EARLY_COVER_MIN) earlyCoverAt = lastAngle
                 externalActive = false
                 // A fine sensor still reporting is on its way to 0° itself (the
                 // emulator's CLOSED begins at 30°); only a sensor that has gone
@@ -292,6 +299,7 @@ class HingeAngleSource(
         appendLine("external: active=$externalActive running=$externalFeedRunning")
         appendLine("posture=${posture ?: "unavailable"} deviceStates=$deviceStates")
         appendLine("swap: ${HingeProfile.summary()}; using ${"%.0f".format(panelSwapHinge)}°")
+        appendLine("earlyCover=$earlyCoverAt")
         appendLine("candidates:")
         if (candidates.isEmpty()) appendLine("- (none)")
         for (c in candidates) {
@@ -452,6 +460,8 @@ class HingeAngleSource(
         const val FINE_FRESH_MS = 1_500L
         /** …and one that reported this recently is still tracking the close itself; CLOSED can wait. */
         const val CLOSED_FINE_FRESH_MS = 250L
+        /** The last reading of an ordinary close is 5–20°; above this "shut" came early. */
+        const val EARLY_COVER_MIN = 35f
         /** Readings at or below this count as "shut". */
         const val CLOSED_SLACK = 3f
         /** Where a device-state phone swaps panels before it has been seen to (Z Fold 8 Ultra: HALF_OPENED at ~83–86°). */

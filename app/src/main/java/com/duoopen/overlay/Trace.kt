@@ -5,7 +5,7 @@ import android.util.Log
 
 /** The last few events of the animation, kept in memory for "Kopírovať diagnostiku". */
 object Trace {
-    private const val MAX = 80
+    private const val MAX = 240
     private val lines = ArrayDeque<String>()
 
     @Synchronized

@@ -15,6 +15,7 @@ import android.view.View
 import android.view.WindowManager
 import com.duoopen.fold.HingeAngleSource
 import com.duoopen.fold.HingeTracker
+import com.duoopen.overlay.Trace
 
 /**
  * The real hinge angle on Samsung foldables, where the public sensor only
@@ -149,6 +150,7 @@ class SamsungAngleFeed(
             handler.postDelayed(statusTick, 1_000)
         }
         if (source != ShellProtocol.SOURCE_WALLPAPER) {
+            Trace.i(TAG, "sensor $source: $angle° (${now - sampleUptimeMs}ms old)")
             lastSensorUptime = now
             if (!polling && source != ShellProtocol.SOURCE_SHUT) {
                 polling = true

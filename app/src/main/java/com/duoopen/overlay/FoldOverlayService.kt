@@ -171,6 +171,9 @@ class FoldOverlayService : AccessibilityService() {
     val angleFeedProven: Boolean get() = angleFeed?.proven == true
     fun hingeReport(): String = hinge.report() + "\n" + angleFeedStatus() + "\n" + Trace.dump()
 
+    /** Angle at which the adb helper lit the cover during a close; NaN if not seen yet. */
+    val earlyCoverAt: Float get() = if (::hinge.isInitialized) hinge.earlyCoverAt else Float.NaN
+
     fun angleFeedStatus(): String = angleFeed?.status ?: "Idle"
 
     private fun updateRunning() {

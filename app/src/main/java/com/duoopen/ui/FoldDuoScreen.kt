@@ -48,14 +48,16 @@ import com.duoopen.shell.LogAngles
 import kotlinx.coroutines.delay
 
 private const val GRANT = "adb shell pm grant sk.freerado.foldduo android.permission.READ_LOGS"
+private const val COVER = "~/Downloads/platform-tools/adb shell 'unzip -p $(pm path sk.freerado.foldduo | head -1 | cut -d: -f2) assets/cover.sh > /data/local/tmp/foldduo.sh && sh /data/local/tmp/foldduo.sh start'"
+private const val COVER_OFF = "~/Downloads/platform-tools/adb shell sh /data/local/tmp/foldduo.sh stop"
 private val Panel = Color.White.copy(alpha = 0.10f)
 private val Muted = Color.White.copy(alpha = 0.72f)
 
-private data class Status(val service: Boolean, val permitted: Boolean, val active: Boolean, val proven: Boolean)
+private data class Status(val service: Boolean, val permitted: Boolean, val active: Boolean, val proven: Boolean, val coverAt: Float)
 
 private fun status(context: Context): Status {
     val s = FoldOverlayService.instance
-    return Status(s != null, LogAngles.permitted(context), s?.angleFeedActive == true, s?.angleFeedProven == true)
+    return Status(s != null, LogAngles.permitted(context), s?.angleFeedActive == true, s?.angleFeedProven == true, s?.earlyCoverAt ?: Float.NaN)
 }
 
 @Composable
@@ -109,6 +111,17 @@ fun FoldDuoScreen() {
                     } else if (st.service && !st.proven) {
                         Body("Keď sa Android spýta na prístup k záznamom, povoľ ho. Potom telefón zavri a otvor. Po reštarte telefónu treba apku raz otvoriť a povoliť to znova.")
                         OutlinedButton(onClick = { FoldOverlayService.instance?.startAngleFeed(restart = true) }) { Text("Skúsiť znova") }
+                    }
+                }
+
+                Card(
+                    "3. Vonkajší displej už počas zatvárania",
+                    if (st.coverAt.isNaN()) "Zatiaľ nezachytené" else "Funguje, naposledy pri ${st.coverAt.toInt()}°",
+                ) {
+                    Body("Fold sám zapne vonkajší displej až po zavretí. Tento pomocník ho zapne skôr. Pripoj telefón k Macu so zapnutým ladením cez USB a spusti príkaz. Po reštarte telefónu ho treba spustiť znova.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = { clipboard.setText(AnnotatedString(COVER)) }) { Text("Kopírovať zapnutie") }
+                        TextButton(onClick = { clipboard.setText(AnnotatedString(COVER_OFF)) }) { Text("Kopírovať vypnutie") }
                     }
                 }
 

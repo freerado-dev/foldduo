@@ -8,5 +8,6 @@ APK: https://github.com/freerado-dev/foldduo/releases/download/latest/FoldDuo.ap
 2. Plynulý režim, raz z počítača:
    `adb shell pm grant sk.freerado.foldduo android.permission.READ_LOGS`
 3. Otvor apku a povoľ prístup k záznamom. Po každom reštarte telefónu to treba potvrdiť znova.
+4. Vonkajší displej už počas zatvárania (nepovinné, po reštarte znova): príkaz je v apke v kroku 3, skript v `app/src/main/assets/cover.sh`.
 
 Založené na [Duo Open](https://github.com/marcoazeem/duo-open) (MIT), pozri LICENSE a THIRD_PARTY_NOTICES.md.
