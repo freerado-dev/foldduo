@@ -116,6 +116,16 @@ fun FoldDuoScreen() {
                     Tune("Sila", config.intensity, 0.5f..3f) { v -> DuoSettings.update { it.copy(intensity = v) } }
                     Tune("Rozmazanie", config.blurSpread, 0.02f..0.3f) { v -> DuoSettings.update { it.copy(blurSpread = v) } }
                     Tune("Stmavenie", config.darkening, 0f..0.04f) { v -> DuoSettings.update { it.copy(darkening = v) } }
+                    Body("Obraz počas pohybu")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((live, label) in listOf(true to "Živý", false to "Zmrazený")) {
+                            FilterChip(
+                                selected = config.liveThrough == live,
+                                onClick = { DuoSettings.update { it.copy(liveThrough = live) } },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
                     Body("Ktorá polovica sa hýbe")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for ((side, label) in listOf(-1 to "Ľavá", 1 to "Pravá", 0 to "Obe")) {

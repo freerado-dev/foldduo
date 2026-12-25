@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * @param instantStart After a panel switches on, start the whole-screen fold
  *   at once from that panel's last picture and swap in the fresh capture when
  *   it lands (~0.3 s), instead of showing nothing until then.
+ * @param liveThrough The snapshot covers the screen only where it is frosted;
+ *   the live screen (a playing video) shows everywhere else.
  */
 data class DuoConfig(
     val intensity: Float = 1f,
@@ -40,6 +42,7 @@ data class DuoConfig(
     val coverFrostFromRight: Boolean = true,
     val liveBlur: Boolean = false,
     val instantStart: Boolean = true,
+    val liveThrough: Boolean = true,
 )
 
 object DuoSettings {
@@ -62,6 +65,7 @@ object DuoSettings {
             coverFrostFromRight = prefs.getBoolean("coverFrostFromRight", d.coverFrostFromRight),
             liveBlur = prefs.getBoolean("liveBlur", d.liveBlur),
             instantStart = prefs.getBoolean("instantStart", d.instantStart),
+            liveThrough = prefs.getBoolean("liveThrough", d.liveThrough),
         )
     }
 
@@ -79,6 +83,7 @@ object DuoSettings {
             putBoolean("coverFrostFromRight", next.coverFrostFromRight)
             putBoolean("liveBlur", next.liveBlur)
             putBoolean("instantStart", next.instantStart)
+            putBoolean("liveThrough", next.liveThrough)
         }
     }
 
@@ -90,6 +95,7 @@ object DuoSettings {
             coverFrostFromRight = it.coverFrostFromRight,
             liveBlur = it.liveBlur,
             instantStart = it.instantStart,
+            liveThrough = it.liveThrough,
         )
     }
 }

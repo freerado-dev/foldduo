@@ -176,6 +176,7 @@ class PanelEngine(
             captureGen++ // a late inner capture must not replace it
             bridging = false
             prepared = true
+            s.coverLive()
             s.replaceSnapshot(picture)
             Trace.i(TAG, "display $displayId: cover picture prepared at hinge=$angle")
         } else if (prepared && angle >= UNPREPARE_ABOVE_HINGE) {
@@ -203,6 +204,7 @@ class PanelEngine(
             DuoShader.foldFor(innerPanel, w, h, c)
         }
         if (!s.attached) return
+        s.coverLive() // until the dissolve: the cover is still waking up
         if (reused != null) s.replaceSnapshot(picture)
         val peak = DuoShader.MAX_TILT * config.intensity.coerceAtMost(1f)
         s.tilt = peak
@@ -383,6 +385,8 @@ class PanelEngine(
                 Trace.i(TAG, "display $displayId: bridging with a ${cache.ageMs(innerPanel)}ms-old snapshot")
                 present(stale, afterSwap = true, startTilt = null, t0 = SystemClock.uptimeMillis())
                 bridging = phase == Phase.SHOWING
+                // An old picture over a panel that is still lighting up: stay opaque until the capture lands.
+                if (bridging) (surface as? SnapshotSurface)?.coverLive()
             }
         }
         startCapture(afterSwap, startTilt)
@@ -410,7 +414,7 @@ class PanelEngine(
             if (!stale() && captureAttempt == attempt) {
                 Log.w(TAG, "display $displayId: capture $attempt timed out; giving up")
                 if (bridging) {
-                    bridging = false // keep playing on the stale picture
+                    endBridge() // keep playing on the stale picture
                 } else {
                     phase = Phase.IDLE
                     demoRunning = false
@@ -441,7 +445,7 @@ class PanelEngine(
                 }
                 if (bitmap == null) {
                     Log.w(TAG, "display $displayId: screenshot buffer could not be wrapped")
-                    if (bridging) bridging = false else phase = Phase.IDLE
+                    if (bridging) endBridge() else phase = Phase.IDLE
                     return
                 }
                 if (!afterSwap || attempt >= MAX_CAPTURE_ATTEMPTS) {
@@ -473,7 +477,7 @@ class PanelEngine(
                 ) {
                     retry()
                 } else if (bridging) {
-                    bridging = false // secure content etc.: keep playing on the stale picture
+                    endBridge() // secure content etc.: keep playing on the stale picture
                 } else {
                     phase = Phase.IDLE
                     demoRunning = false
@@ -482,10 +486,16 @@ class PanelEngine(
         })
     }
 
+    /** The panel is up (or as up as we'll learn): the live screen may show through from here. */
+    private fun endBridge() {
+        bridging = false
+        if (phase == Phase.SHOWING && !prepared && !landing) (surface as? SnapshotSurface)?.revealLive(LIVE_REVEAL_MS)
+    }
+
     private fun onCaptured(bitmap: Bitmap, afterSwap: Boolean, startTilt: Float?, t0: Long) {
         cache.put(innerPanel, bitmap, isLocked())
         if (bridging) {
-            bridging = false
+            endBridge()
             val s = surface as? SnapshotSurface
             if (s != null && phase == Phase.SHOWING) {
                 Trace.i(TAG, "display $displayId: fresh capture (${SystemClock.uptimeMillis() - t0}ms) replaces the bridge at tilt=${s.tilt}")
@@ -580,6 +590,7 @@ class PanelEngine(
             return
         }
         created.tilt = startTilt
+        (created as? SnapshotSurface)?.revealLive(0L)
         surface = created
         phase = Phase.SHOWING
         onShowingChanged()
@@ -730,6 +741,8 @@ class PanelEngine(
         const val SKIP_INNER_ABOVE_HINGE = 135f
         const val SKIP_COVER_BELOW_HINGE = 10f
         const val SETTLE_TIMEOUT_MS = 700L
+        /** How fast the live screen comes through once the new panel is up. */
+        const val LIVE_REVEAL_MS = 180L
         const val FADE_IN_MS = 140L
         const val FADE_OUT_FLAT_MS = 120L
         const val FADE_OUT_STALLED_MS = 300L

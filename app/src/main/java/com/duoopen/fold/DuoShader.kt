@@ -43,6 +43,9 @@ object DuoShader {
     /** A closed OnePlus Open idles anywhere from 0° to ~5°; below this the cover counts as at rest. */
     const val CLOSED_HINGE = 6f
 
+    /** Frost at least this thick (blur radius) hides the live screen completely. */
+    private const val LIVE_BLEND_MM = 1.6f
+
     private const val TAG = "DuoShader"
     private const val REFERENCE_PX_PER_MM = 6f
 
@@ -145,6 +148,7 @@ object DuoShader {
         config: DuoConfig,
         pxPerMm: Float,
         fold: FoldLine,
+        liveMix: Float = 0f,
     ) {
         shader.setFloatUniform("resolution", width, height)
         shader.setFloatUniform("tiltDegrees", tiltDegrees)
@@ -154,6 +158,8 @@ object DuoShader {
         shader.setFloatUniform("axisSwap", if (fold.splitsX) 0f else 1f)
         shader.setFloatUniform("paneSide", (fold.movingSide ?: config.movingSide).toFloat())
         shader.setFloatUniform("blurSpread", config.blurSpread)
+        shader.setFloatUniform("liveMix", liveMix)
+        shader.setFloatUniform("blendRadius", LIVE_BLEND_MM * pxPerMm)
         // Blur radius is in device px; renormalize the per-px darkening from the
         // original's ~6 px/mm so dense panels don't crush to black.
         shader.setFloatUniform("darkening", config.darkening * REFERENCE_PX_PER_MM / pxPerMm)

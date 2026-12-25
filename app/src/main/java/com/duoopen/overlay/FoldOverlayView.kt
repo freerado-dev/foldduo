@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RuntimeShader
@@ -45,6 +44,18 @@ class FoldOverlayView(
             flat.visibility = if (useFold) INVISIBLE else VISIBLE
         }
 
+    /**
+     * 0: the picture is opaque (the panel underneath is still waking up or
+     * laying out). 1: it covers only where it is frosted, and the live screen
+     * shows through everywhere else.
+     */
+    var liveMix: Float
+        get() = fold.liveMix
+        set(value) {
+            fold.liveMix = value
+            flat.alpha = 1f - value
+        }
+
     var config: DuoConfig
         get() = fold.config
         set(value) {
@@ -58,7 +69,6 @@ class FoldOverlayView(
     }
 
     init {
-        setBackgroundColor(Color.BLACK)
         addView(flat)
         addView(fold)
         fold.pivotX = 0f
@@ -137,6 +147,14 @@ class FoldOverlayView(
                 }
             }
 
+        var liveMix = 0f
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
+
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             matrix.setScale(w / snapshot.width.toFloat(), h / snapshot.height.toFloat())
             image.setLocalMatrix(matrix)
@@ -146,13 +164,12 @@ class FoldOverlayView(
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 1f || h <= 1f) return
-            canvas.drawColor(Color.BLACK)
             val fold = shader
             if (fold == null) {
                 paint.shader = image
             } else {
                 val line = foldLine?.invoke(w, h, config) ?: DuoShader.centeredFold(w, h, config.foldSplitsLong)
-                DuoShader.setUniforms(fold, w, h, tilt, config, pxPerMm, line)
+                DuoShader.setUniforms(fold, w, h, tilt, config, pxPerMm, line, liveMix)
                 fold.setInputShader("content", image)
                 paint.shader = fold
             }

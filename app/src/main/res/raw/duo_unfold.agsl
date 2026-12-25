@@ -22,6 +22,9 @@
 // - blurSpread: blur radius gained per px of glass/plane separation.
 // - darkening: fraction of light lost per px of blur radius.
 //
+// Output is premultiplied over the live screen: only the frosted part of the
+// frozen picture covers it, so a playing video keeps moving everywhere else.
+//
 // NOTE: minimal AGSL constructs on purpose (no break/continue, no bool locals,
 // no helper functions) — same constraint the original documents for on-device
 // compilers.
@@ -36,6 +39,8 @@ uniform float axisSwap;
 uniform float paneSide;
 uniform float blurSpread;
 uniform float darkening;
+uniform float liveMix;    // 1 = the live screen shows wherever the frost is thin, 0 = opaque picture
+uniform float blendRadius; // blur radius (px) from which the frozen picture fully covers the live screen
 
 const float GOLDEN_ANGLE = 2.39996322972865332; // radians, Vogel disk spacing
 const float TWO_PI = 6.28318530717958648;
@@ -44,9 +49,10 @@ half4 main(float2 fragCoord) {
     if (resolution.x <= 1.0 || resolution.y <= 1.0) {
         return content.eval(fragCoord);
     }
+    float solid = 1.0 - liveMix;
     float tilt = radians(clamp(tiltDegrees, 0.0, 60.0));
     if (tilt < 1e-4) {
-        return content.eval(fragCoord);
+        return half4(content.eval(fragCoord).rgb, 1.0) * half(solid);
     }
 
     // Work in a frame where the hinge is always a vertical line at x = hingePos.
@@ -55,7 +61,7 @@ half4 main(float2 fragCoord) {
 
     float side = mix(-1.0, 1.0, step(hingePos, p.x)); // -1 left pane, +1 right pane
     if (paneSide * side < -0.5) {
-        return content.eval(fragCoord); // the half held still stays flat
+        return half4(content.eval(fragCoord).rgb, 1.0) * half(solid); // the half held still stays flat
     }
     float d = abs(p.x - hingePos);                     // distance from hinge along the glass
 
@@ -73,19 +79,25 @@ half4 main(float2 fragCoord) {
 
     float radius = blurSpread * gap;
 
+    // How much the frozen picture covers the live screen here. Where both show,
+    // draw the picture unbent so the two line up instead of ghosting.
+    float cover = mix(1.0, smoothstep(0.0, blendRadius, radius), liveMix);
+    hitS = mix(p, hitS, cover);
+
+    // Frosted glass absorbs: dim in proportion to how much it scatters.
+    float atten = max(1.0 - darkening * radius, 0.0);
+    half alpha = half(1.0 - (1.0 - cover) * atten); // the live part is dimmed alike
+
     // Whole blur kernel misses the UI: black.
     if (hitS.x < -radius || hitS.y < -radius ||
         hitS.x > size.x + radius || hitS.y > size.y + radius) {
-        return half4(0.0, 0.0, 0.0, 1.0);
+        return half4(0.0, 0.0, 0.0, alpha);
     }
 
     float2 hit = mix(hitS, hitS.yx, axisSwap);
 
-    // Frosted glass absorbs: dim in proportion to how much it scatters.
-    float atten = max(1.0 - darkening * radius, 0.0);
-
     if (radius < 0.5) {
-        return half4(content.eval(hit).rgb * half(atten), 1.0);
+        return half4(content.eval(hit).rgb * half(atten * cover), alpha);
     }
 
     // Vogel disk with per-pixel rotation (banding becomes frosted-glass grain).
@@ -104,5 +116,5 @@ half4 main(float2 fragCoord) {
         wsum += w;
     }
     half3 avg = sum / half(max(wsum, 1.0));
-    return half4(avg * half(atten), 1.0);
+    return half4(avg * half(atten * cover), alpha);
 }

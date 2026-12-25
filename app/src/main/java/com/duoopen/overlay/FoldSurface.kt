@@ -69,7 +69,7 @@ class SnapshotSurface(
                 overlayParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.MATCH_PARENT,
-                    PixelFormat.OPAQUE,
+                    PixelFormat.TRANSLUCENT,
                 ),
             )
         }.onFailure { Log.e(TAG, "addView failed", it) }.isSuccess
@@ -80,6 +80,29 @@ class SnapshotSurface(
         set(value) {
             view.tilt = value
         }
+
+    private var reveal: ValueAnimator? = null
+
+    /** Cover the live screen completely, e.g. while a panel is still lighting up. */
+    fun coverLive() {
+        reveal?.cancel()
+        view.liveMix = 0f
+    }
+
+    /** Let the live screen show wherever the picture isn't frosted. */
+    fun revealLive(durationMs: Long) {
+        reveal?.cancel()
+        if (!view.config.liveThrough) return
+        if (durationMs <= 0L) {
+            view.liveMix = 1f
+            return
+        }
+        reveal = ValueAnimator.ofFloat(view.liveMix, 1f).apply {
+            duration = durationMs
+            addUpdateListener { view.liveMix = it.animatedValue as Float }
+            start()
+        }
+    }
 
     /** Swap a stale bridging picture for the fresh capture, keeping the current tilt. */
     fun replaceSnapshot(bitmap: Bitmap) = view.setSnapshot(bitmap)
@@ -99,6 +122,7 @@ class SnapshotSurface(
     }
 
     override fun detach() {
+        reveal?.cancel()
         runCatching { windowManager.removeViewImmediate(view) }
     }
 
