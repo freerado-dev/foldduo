@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Fold Duo</string>
+    <string name="accessibility_description">Animácia pri otváraní a zatváraní telefónu nad celou obrazovkou. Na chvíľu odfotí obrazovku, nič neukladá a nikam neposiela.</string>
+</resources>
