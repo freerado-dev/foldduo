@@ -42,9 +42,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.duoopen.overlay.FoldOverlayService
 import com.duoopen.settings.DuoSettings
+import com.duoopen.shell.HelperLink
 import com.duoopen.shell.LogAngles
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private const val GRANT = "adb shell pm grant sk.freerado.foldduo android.permission.READ_LOGS"
@@ -53,11 +58,11 @@ private const val COVER_OFF = "~/Downloads/platform-tools/adb shell sh /data/loc
 private val Panel = Color.White.copy(alpha = 0.10f)
 private val Muted = Color.White.copy(alpha = 0.72f)
 
-private data class Status(val service: Boolean, val permitted: Boolean, val active: Boolean, val proven: Boolean, val coverAt: Float)
+private data class Status(val service: Boolean, val permitted: Boolean, val active: Boolean, val proven: Boolean, val helper: Boolean, val inStep: Boolean)
 
 private fun status(context: Context): Status {
     val s = FoldOverlayService.instance
-    return Status(s != null, LogAngles.permitted(context), s?.angleFeedActive == true, s?.angleFeedProven == true, s?.earlyCoverAt ?: Float.NaN)
+    return Status(s != null, LogAngles.permitted(context), s?.angleFeedActive == true, s?.angleFeedProven == true, HelperLink.running, HelperLink.inStep)
 }
 
 @Composable
@@ -66,7 +71,18 @@ fun FoldDuoScreen() {
     val clipboard = LocalClipboardManager.current
     val config by DuoSettings.config.collectAsState()
     var st by remember { mutableStateOf(status(context)) }
-    LaunchedEffect(Unit) { while (true) { st = status(context); delay(500) } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        // Only while this screen is in front: ask the helper whether it is there.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var n = 0
+            while (true) {
+                if (n++ % 6 == 0) HelperLink.send()
+                st = status(context)
+                delay(500)
+            }
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF9FC4FF), onPrimary = Color(0xFF0B1B33))) {
         Box(
@@ -116,11 +132,26 @@ fun FoldDuoScreen() {
 
                 Card(
                     "3. Skoršie prepnutie displejov",
-                    if (st.coverAt.isNaN()) "Zatiaľ nezachytené" else "Funguje, naposledy pri ${st.coverAt.toInt()}°",
+                    when {
+                        !st.proven -> "Najprv musí fungovať krok 2"
+                        !st.helper -> "Pomocník nebeží"
+                        !st.inStep -> "Pomocník preberá nové uhly"
+                        else -> "Funguje"
+                    },
                 ) {
-                    Body("Fold sám zapne vonkajší displej až po zavretí a vnútorný až okolo 85°. Tento pomocník ich zapne pri 80° a 60°. Pripoj telefón k Macu so zapnutým ladením cez USB a spusti príkaz. Po reštarte telefónu ho treba spustiť znova.")
+                    AngleSetting(
+                        "Vonkajší displej pri zatváraní", "až po zavretí", config.coverOnAngle, 40..120, 80,
+                        "Viac stupňov = rozsvieti sa skôr",
+                    ) { v -> DuoSettings.update { it.copy(coverOnAngle = v) } }
+                    AngleSetting(
+                        "Vnútorný displej pri otváraní", "ako Samsung, asi 85°", config.innerOnAngle, 30..80, 60,
+                        "Menej stupňov = rozsvieti sa skôr",
+                    ) { v -> DuoSettings.update { it.copy(innerOnAngle = v) } }
+                    if (st.proven && !st.helper) {
+                        Body("Uhly začnú platiť, keď pomocník beží. Pripoj telefón k Macu so zapnutým ladením cez USB a spusti príkaz. Stačí raz, znova až po reštarte telefónu.")
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = { clipboard.setText(AnnotatedString(COVER)) }) { Text("Kopírovať zapnutie") }
+                        OutlinedButton(onClick = { clipboard.setText(AnnotatedString(COVER)) }) { Text("Kopírovať príkaz") }
                         TextButton(onClick = { clipboard.setText(AnnotatedString(COVER_OFF)) }) { Text("Kopírovať vypnutie") }
                     }
                 }
@@ -196,3 +227,29 @@ private fun openAccessibility(context: Context) = open(context, Intent(Settings.
 
 private fun openAppInfo(context: Context) =
     open(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+
+/** One switch-over angle: on/off, and a slider in the 10° steps Samsung's sensors report. Sent once let go. */
+@Composable
+private fun AngleSetting(
+    label: String, offLabel: String, value: Int, range: IntRange, default: Int, hint: String, onChange: (Int) -> Unit,
+) {
+    val on = value > 0
+    Column {
+        Text("$label: ${if (on) "$value°" else offLabel}", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+        FilterChip(
+            selected = on,
+            onClick = { onChange(if (on) 0 else default); HelperLink.send() },
+            label = { Text(if (on) "Skôr" else "Pôvodné správanie") },
+        )
+        if (on) {
+            Slider(
+                value = value.toFloat(),
+                onValueChange = { onChange((it / 10f).roundToInt() * 10) },
+                onValueChangeFinished = { HelperLink.send() },
+                valueRange = range.first.toFloat()..range.last.toFloat(),
+                steps = (range.last - range.first) / 10 - 1,
+            )
+            Body(hint)
+        }
+    }
+}

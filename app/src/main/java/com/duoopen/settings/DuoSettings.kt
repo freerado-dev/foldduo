@@ -43,6 +43,9 @@ data class DuoConfig(
     val liveBlur: Boolean = false,
     val instantStart: Boolean = true,
     val liveThrough: Boolean = true,
+    /** For the adb helper: hinge angles at which the cover (closing) and the inner screen (opening) light; 0 = leave it to the system. */
+    val coverOnAngle: Int = 80,
+    val innerOnAngle: Int = 60,
 )
 
 object DuoSettings {
@@ -66,6 +69,8 @@ object DuoSettings {
             liveBlur = prefs.getBoolean("liveBlur", d.liveBlur),
             instantStart = prefs.getBoolean("instantStart", d.instantStart),
             liveThrough = prefs.getBoolean("liveThrough", d.liveThrough),
+            coverOnAngle = prefs.getInt("helperCoverAngle", d.coverOnAngle),
+            innerOnAngle = prefs.getInt("helperInnerAngle", d.innerOnAngle),
         )
     }
 
@@ -84,6 +89,8 @@ object DuoSettings {
             putBoolean("liveBlur", next.liveBlur)
             putBoolean("instantStart", next.instantStart)
             putBoolean("liveThrough", next.liveThrough)
+            putInt("helperCoverAngle", next.coverOnAngle)
+            putInt("helperInnerAngle", next.innerOnAngle)
         }
     }
 
@@ -96,6 +103,8 @@ object DuoSettings {
             liveBlur = it.liveBlur,
             instantStart = it.instantStart,
             liveThrough = it.liveThrough,
+            coverOnAngle = it.coverOnAngle,
+            innerOnAngle = it.innerOnAngle,
         )
     }
 }

@@ -32,13 +32,18 @@ object LogAngles {
         override fun run() {
             try {
                 val p = ProcessBuilder(
-                    listOf("logcat", "-b", "main", "-v", "epoch", "-T", "1", "-s") + SamsungHingeLog.LOGCAT_FILTERS,
+                    listOf("logcat", "-b", "main", "-v", "epoch", "-T", "1", "-s", "${HelperLink.TAG_HELPER}:V") + SamsungHingeLog.LOGCAT_FILTERS,
                 ).redirectErrorStream(true).start()
                 child = p
                 if (stopped) p.destroy()
                 BufferedReader(InputStreamReader(p.inputStream)).use { input ->
                     while (!stopped) {
                         val line = input.readLine() ?: break
+                        if (line.contains(HelperLink.TAG_HELPER)) {
+                            val old = SamsungHingeLog.lineAgeMs(line, System.currentTimeMillis()) ?: continue
+                            if (old in -100..MAX_AGE_MS) HelperLink.onLine(line)
+                            continue
+                        }
                         val reading = SamsungHingeLog.parse(line, action) ?: continue
                         val age = SamsungHingeLog.lineAgeMs(line, System.currentTimeMillis()) ?: continue
                         if (age < -100 || age > MAX_AGE_MS) continue
